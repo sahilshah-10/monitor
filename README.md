@@ -1,7 +1,8 @@
 # Server Health Monitor
 
-Polls CPU, RAM, and disk usage on a loop.  
-Prints colour-coded output to the terminal, writes rotating logs, and sends email alerts when things go sideways.
+A Python script that watches your CPU, RAM, and disk usage and lets you know when something looks off.
+
+I built this because I wanted something running in the background on my home server that would actually tell me when things were going wrong — not just silently fall over. It prints colour-coded output to the terminal, keeps rotating logs, and sends you an email if a metric stays critical for too long.
 
 ---
 
@@ -13,9 +14,9 @@ server-health-monitor/
 ├── config.ini          # all your settings live here
 ├── requirements.txt    # psutil + colorama
 ├── logs/
-│   ├── health.log      # current log (auto-created)
+│   ├── health.log      # auto-created on first run
 │   ├── health.log.1    # rotated when it hits 5MB
-│   └── health.log.2    # and so on up to backup_count
+│   └── health.log.2    # keeps up to backup_count old files
 └── README.md
 ```
 
@@ -35,16 +36,16 @@ pip install -r requirements.txt
 
 ```cmd
 python monitor.py                    # runs forever, polls every 10s
-python monitor.py --once             # one check and exit (for testing)
-python monitor.py --test-email       # send a test alert email and exit
-python monitor.py --config my.ini    # use a different config file
+python monitor.py --once             # single check and exit (good for testing)
+python monitor.py --test-email       # sends a test alert and exits
+python monitor.py --config my.ini    # point it at a different config file
 ```
 
-Stop it anytime with **Ctrl+C** -- it exits cleanly and logs the shutdown.
+Hit **Ctrl+C** to stop it — it exits cleanly and logs the shutdown.
 
 ---
 
-## Terminal Output
+## What it looks like
 
 ```
 ══════════════════════════════════════════════════════════════
@@ -59,39 +60,32 @@ Stop it anytime with **Ctrl+C** -- it exits cleanly and logs the shutdown.
   [ OK  ]  CPU   [████░░░░░░░░░░░░░░░░]   18.3%
   [ OK  ]  RAM   [██████████░░░░░░░░░░]   52.1%  6.8 / 13.1 GB
   [ WARN]  DISK  [████████████████░░░░]   81.4%  406.9 / 500.0 GB
-
-── 2026-04-07 21:45:09  |  uptime: 14h 22m ────────────────
-  [ OK  ]  CPU   [███░░░░░░░░░░░░░░░░░]   14.7%
-  ...
 ```
 
-Colour key:
-- Green = OK
-- Yellow = Warning threshold crossed
-- Red = Critical threshold crossed
-- Magenta = Email alert sent
+Colour key: green = fine, yellow = worth watching, red = something's wrong, magenta = email just went out.
 
 ---
 
-## Log File Format
+## Logs
 
-Each check writes one line to `logs/health.log`:
+Every check writes one line:
 
 ```
 2026-04-07 21:44:59 | INFO     | CPU=18.3% [OK]  RAM=52.1% (6.8/13.1GB) [OK]  DISK=81.4% (406.9/500.0GB) [WARNING]
 2026-04-07 21:44:59 | WARNING  | DISK is at WARNING threshold
 ```
 
-Logs rotate at 5MB and keep 3 backups (`health.log`, `health.log.1`, `health.log.2`).  
-Change `max_bytes` and `backup_count` in `config.ini` to adjust.
+Logs rotate at 5MB and keep 3 backups. Both of those are configurable in `config.ini`.
 
 ---
 
-## Email Alerts Setup
+## Email Alerts
 
-1. Go to your Google Account → Security → 2-Step Verification → **App Passwords**
-2. Generate an app password for "Mail"
-3. Open `config.ini` and fill in:
+Uses Gmail's SMTP with an app password — no OAuth setup needed.
+
+1. Go to your Google account → Security → 2-Step Verification → **App Passwords**
+2. Generate one for "Mail"
+3. Fill in `config.ini`:
 
 ```ini
 [email]
@@ -101,34 +95,34 @@ recipient    = you@gmail.com
 app_password = abcd efgh ijkl mnop
 ```
 
-4. Test it: `python monitor.py --test-email`
+4. Run `python monitor.py --test-email` to make sure it works
 
-The alert only fires after a metric is **critical for N consecutive checks** (default: 3).  
-This prevents spam from a CPU spike that lasts one second.  
-It then waits 10 more checks before it can alert again (cooldown).
+One thing I specifically wanted to avoid was alert spam. A CPU spike that lasts a second doesn't need to wake anyone up. So it only sends an email after a metric has been critical for **N consecutive checks** (default: 3), and then waits another 10 checks before it can fire again.
 
 ---
 
-## Config Reference
+## Config
 
 | Section | Key | Default | What it does |
 |---|---|---|---|
 | `[monitor]` | `interval` | `10` | Seconds between checks |
-| `[monitor]` | `alert_after_consecutive` | `3` | Consecutive criticals before email |
-| `[thresholds]` | `cpu_warning` | `70` | CPU % for yellow |
-| `[thresholds]` | `cpu_critical` | `90` | CPU % for red + alert |
-| `[thresholds]` | `ram_warning` | `75` | RAM % for yellow |
-| `[thresholds]` | `ram_critical` | `90` | RAM % for red + alert |
-| `[thresholds]` | `disk_warning` | `80` | Disk % for yellow |
-| `[thresholds]` | `disk_critical` | `95` | Disk % for red + alert |
-| `[thresholds]` | `disk_path` | `C:\` | Which drive to monitor |
-| `[logging]` | `log_file` | `logs/health.log` | Log file path |
+| `[monitor]` | `alert_after_consecutive` | `3` | How many critical readings before an email goes out |
+| `[thresholds]` | `cpu_warning` | `70` | CPU % that triggers yellow |
+| `[thresholds]` | `cpu_critical` | `90` | CPU % that triggers red + alert |
+| `[thresholds]` | `ram_warning` | `75` | RAM % that triggers yellow |
+| `[thresholds]` | `ram_critical` | `90` | RAM % that triggers red + alert |
+| `[thresholds]` | `disk_warning` | `80` | Disk % that triggers yellow |
+| `[thresholds]` | `disk_critical` | `95` | Disk % that triggers red + alert |
+| `[thresholds]` | `disk_path` | `C:\` | Which drive to watch |
+| `[logging]` | `log_file` | `logs/health.log` | Where logs go |
 | `[logging]` | `max_bytes` | `5242880` | Max log size before rotation (5MB) |
-| `[logging]` | `backup_count` | `3` | Number of old logs to keep |
-| `[email]` | `enabled` | `false` | Turn email alerts on/off |
+| `[logging]` | `backup_count` | `3` | How many old logs to keep |
+| `[email]` | `enabled` | `false` | Toggle alerts on/off |
 
 ---
 
-## What to say in an interview
+## Libraries used
 
-> "It uses `psutil` to poll system metrics on a configurable interval. Logging is handled by Python's built-in `RotatingFileHandler` which automatically rotates the log file when it hits a size limit and keeps N backups. Email alerts use `smtplib` with STARTTLS for encrypted transport over Gmail's SMTP. I added a consecutive-readings tracker so a single CPU spike doesn't spam your inbox -- it only fires after N critical readings in a row, then enters a cooldown."
+- [`psutil`](https://github.com/giampaolo/psutil) — system metrics
+- [`colorama`](https://github.com/tartley/colorama) — cross-platform terminal colours
+- `smtplib`, `logging`, `configparser` — all standard library
