@@ -28,8 +28,8 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from logging.handlers import RotatingFileHandler
 
-import psutil
-from colorama import Fore, Style, init
+import psutil # type: ignore
+from colorama import Fore, Style, init #type:ignore
 
 init(autoreset=True)  # colours reset automatically after each print
 
