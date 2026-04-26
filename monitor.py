@@ -144,3 +144,4 @@ STATUS_LABELS = {
     "warning":  " WARN ",
     "critical": " CRIT ",
 }
+
