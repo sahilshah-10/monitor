@@ -61,3 +61,86 @@ def load_config(path: str) -> configparser.ConfigParser:
 
     return cfg
 
+
+# ── Logging setup ─────────────────────────────────────────────────────────────
+
+def setup_logger(cfg: configparser.ConfigParser) -> logging.Logger:
+    """
+    Set up a rotating file logger.
+    Rotates when the file hits max_bytes, keeps backup_count old files.
+    """
+    log_file     = cfg.get("logging", "log_file")
+    max_bytes    = cfg.getint("logging", "max_bytes")
+    backup_count = cfg.getint("logging", "backup_count")
+
+    # create the logs/ folder if it doesn't exist yet
+    os.makedirs(os.path.dirname(log_file) if os.path.dirname(log_file) else ".", exist_ok=True)
+
+    logger = logging.getLogger("health_monitor")
+    logger.setLevel(logging.DEBUG)
+
+    # old logs rotate into health.log.1, .2, .3 -- nothing gets silently overwritten
+    file_handler = RotatingFileHandler(
+        log_file,
+        maxBytes=max_bytes,
+        backupCount=backup_count,
+        encoding="utf-8",
+    )
+    file_handler.setLevel(logging.DEBUG)
+    file_handler.setFormatter(logging.Formatter(
+        "%(asctime)s | %(levelname)-8s | %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    ))
+
+    logger.addHandler(file_handler)
+    return logger
+
+
+# ── Metric collection ─────────────────────────────────────────────────────────
+
+def collect_metrics(disk_path: str) -> dict:
+    """
+    Collect current CPU, RAM, disk, and uptime stats.
+    Returns a dict with all the numbers we care about.
+    """
+    cpu    = psutil.cpu_percent(interval=1)       # 1-second average is more accurate than an instant reading
+    ram    = psutil.virtual_memory()
+    disk   = psutil.disk_usage(disk_path)
+    boot   = psutil.boot_time()
+    uptime = time.time() - boot
+
+    return {
+        "cpu_pct":       cpu,
+        "ram_pct":       ram.percent,
+        "ram_used_gb":   ram.used / (1024 ** 3),
+        "ram_total_gb":  ram.total / (1024 ** 3),
+        "disk_pct":      disk.percent,
+        "disk_used_gb":  disk.used / (1024 ** 3),
+        "disk_total_gb": disk.total / (1024 ** 3),
+        "uptime_hours":  uptime / 3600,
+        "timestamp":     datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+# ── Status classifier ─────────────────────────────────────────────────────────
+
+def classify(value: float, warning: float, critical: float) -> str:
+    """Returns 'ok', 'warning', or 'critical' based on thresholds."""
+    if value >= critical:
+        return "critical"
+    if value >= warning:
+        return "warning"
+    return "ok"
+
+
+STATUS_COLORS = {
+    "ok":       Fore.GREEN,
+    "warning":  Fore.YELLOW,
+    "critical": Fore.RED,
+}
+
+STATUS_LABELS = {
+    "ok":       "  OK  ",
+    "warning":  " WARN ",
+    "critical": " CRIT ",
+}
