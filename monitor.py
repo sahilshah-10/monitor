@@ -321,3 +321,134 @@ def send_test_email(cfg: configparser.ConfigParser):
     if success:
         print(f"{Fore.GREEN}Test email sent successfully. Check your inbox.{Style.RESET_ALL}")
     sys.exit(0 if success else 1)
+    
+# ── Alert cooldown tracker ────────────────────────────────────────────────────
+
+class AlertTracker:
+    """
+    Tracks consecutive critical readings per metric.
+    Only fires an alert once a metric has been critical for N checks in a row,
+    then waits a cooldown period before it can alert again.
+
+    This prevents a single spike from spamming your inbox.
+    """
+
+    def __init__(self, threshold: int, cooldown_checks: int = 10):
+        self.threshold       = threshold         # consecutive criticals before alerting
+        self.cooldown_checks = cooldown_checks   # checks to wait before alerting again
+        self.counts          = defaultdict(int)  # consecutive critical count per metric
+        self.cooldowns       = defaultdict(int)  # cooldown counter per metric
+
+    def record(self, metric: str, status: str) -> bool:
+        """
+        Record a status reading. Returns True if an alert should fire.
+        """
+        if self.cooldowns[metric] > 0:
+            self.cooldowns[metric] -= 1
+            self.counts[metric] = 0
+            return False
+
+        if status == "critical":
+            self.counts[metric] += 1
+            if self.counts[metric] >= self.threshold:
+                self.counts[metric]    = 0
+                self.cooldowns[metric] = self.cooldown_checks
+                return True
+        else:
+            self.counts[metric] = 0  # metric recovered -- reset the streak
+
+        return False
+
+    def should_send_email(self, statuses: dict) -> bool:
+        """Check all metrics and return True if at least one needs an alert."""
+        return any(self.record(metric, status) for metric, status in statuses.items())
+
+
+# ── Main loop ─────────────────────────────────────────────────────────────────
+
+def run_monitor(cfg: configparser.ConfigParser, logger: logging.Logger, run_once: bool = False):
+    """Main polling loop. Runs until Ctrl+C unless --once is passed."""
+    interval      = cfg.getint("monitor", "interval")
+    alert_after   = cfg.getint("monitor", "alert_after_consecutive")
+    disk_path     = cfg.get("thresholds", "disk_path")
+    email_enabled = cfg.getboolean("email", "enabled")
+
+    tracker = AlertTracker(threshold=alert_after)
+
+    print_header()
+
+    if email_enabled:
+        print(f"{Fore.MAGENTA}  Email alerts: ON  -->  {cfg.get('email', 'recipient')}{Style.RESET_ALL}\n")
+    else:
+        print(f"{Fore.WHITE}  Email alerts: OFF  (set enabled = true in config.ini to turn on){Style.RESET_ALL}\n")
+
+    print(f"  Polling every {interval}s  |  Log: {cfg.get('logging', 'log_file')}")
+    print(f"  Press Ctrl+C to stop\n")
+
+    try:
+        while True:
+            try:
+                metrics  = collect_metrics(disk_path)
+                statuses = print_metrics(metrics, cfg)
+                log_metrics(logger, metrics, statuses)
+
+                if email_enabled and tracker.should_send_email(statuses):
+                    logger.warning("Sending critical alert email")
+                    send_alert_email(cfg, metrics, statuses)
+
+            except psutil.AccessDenied as e:
+                # Windows sometimes blocks access to certain metrics -- not a crash, just skip it
+                print(f"{Fore.YELLOW}[!] Access denied reading a metric: {e}{Style.RESET_ALL}")
+                logger.warning(f"Access denied: {e}")
+
+            except Exception as e:
+                print(f"{Fore.RED}[!] Unexpected error during check: {e}{Style.RESET_ALL}")
+                logger.error(f"Unexpected error: {e}", exc_info=True)
+
+            if run_once:
+                break
+
+            time.sleep(interval)
+
+    except KeyboardInterrupt:
+        print(f"\n{Fore.CYAN}  Monitor stopped. Logs saved to: {cfg.get('logging', 'log_file')}{Style.RESET_ALL}\n")
+        logger.info("Monitor stopped by user (KeyboardInterrupt)")
+
+
+# ── Entry point ───────────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Server health monitor -- CPU, RAM, disk with colour output and email alerts",
+        formatter_class=argparse.RawTextHelpFormatter,
+    )
+    parser.add_argument(
+        "--config", "-c",
+        default="config.ini",
+        help="Path to config file (default: config.ini)",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Run a single health check and exit (great for testing)",
+    )
+    parser.add_argument(
+        "--test-email",
+        action="store_true",
+        help="Send a test alert email using your config.ini settings and exit",
+    )
+    args = parser.parse_args()
+
+    cfg    = load_config(args.config)
+    logger = setup_logger(cfg)
+    logger.info("=" * 50)
+    logger.info(f"Monitor started on {socket.gethostname()}")
+
+    if args.test_email:
+        send_test_email(cfg)
+
+    run_monitor(cfg, logger, run_once=args.once)
+
+
+if __name__ == "__main__":
+    main()
